@@ -1,0 +1,187 @@
+#!/bin/bash
+# mac-salute: controlla RAM e disco del Mac e chiede prima di liberare qualcosa.
+#   mac-salute ram   [--sempre]   app inutili aperte, sessioni Claude Code vecchie, server MCP orfani
+#   mac-salute disco [--sempre]   spazio libero, cache svuotabili, file grossi in Downloads
+# Senza --sempre il pannello compare solo se c'è qualcosa da segnalare.
+# Le impostazioni stanno in ~/.config/mac-salute/config.sh (vedi config.example.sh).
+
+set -u
+MODE="${1:-ram}"
+SEMPRE="${2:-}"
+
+# ---------- impostazioni predefinite (il file di config le sovrascrive) ----------
+KEEP='^(Terminal|iTerm2|Finder|Google Chrome|Code|Visual Studio Code|Claude)$'
+NEVER='^(TextEdit|Preview|Anteprima|Script Editor|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Adobe .*|Final Cut Pro|Logic Pro|DaVinci Resolve|Xcode|Figma)$'
+BROWSER_APP="/Applications/Google Chrome.app"
+SESSIONI_PATTERN='claude-code/.*/claude\.app/Contents/MacOS/claude'
+MCP_PATTERN='(playwright-mcp|chrome-devtools-mcp|mcp-server|mcp@latest|-mcp( |$)| mcp( |$))'
+SOGLIA_SPRECO_MB=1024
+SOGLIA_RAM_LIBERA=30
+SOGLIA_SWAP_MB=8000
+SOGLIA_DISCO_GB=80
+SOGLIA_CACHE_GB=10
+PAUSA_ORE=3
+CACHE_DIRS=(
+  "$HOME/.cache/uv" "$HOME/.npm/_cacache" "$HOME/.cache/puppeteer"
+  "$HOME/Library/Caches/Google" "$HOME/Library/Caches/ms-playwright-mcp"
+  "$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" "$HOME/Library/Caches/com.spotify.client"
+  "$HOME/Library/Caches/pnpm" "$HOME/Library/Caches/Yarn"
+)
+CONFIG="${MAC_SALUTE_CONFIG:-$HOME/.config/mac-salute/config.sh}"
+# shellcheck source=/dev/null
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+DIR="$HOME/.local/share/mac-salute"
+LOG="$DIR/mac-salute.log"
+mkdir -p "$DIR"
+
+log() { echo "$(date '+%F %T') [$MODE] $*" >> "$LOG"; }
+gb() { awk -v k="$1" 'BEGIN{printf "%.1f", k/1048576}'; }   # da KB a GB
+mb() { awk -v k="$1" 'BEGIN{printf "%.0f", k/1024}'; }      # da KB a MB
+
+pannello() {  # $1 testo, $2 pulsanti AppleScript, $3 pulsante predefinito -> stampa il pulsante scelto
+  local testo="${1//\"/\'}"
+  osascript -e "with timeout of 3600 seconds" \
+    -e "display dialog \"$testo\" with title \"Salute del Mac\" buttons $2 default button \"$3\" with icon caution giving up after 3000" \
+    -e "end timeout" 2>/dev/null | sed -n 's/.*button returned:\([^,]*\).*/\1/p'
+}
+avviso() { osascript -e "display notification \"${2//\"/\'}\" with title \"Salute del Mac\" subtitle \"${1//\"/\'}\"" 2>/dev/null; }
+
+# Dopo "Lascia stare" il pannello tace per PAUSA_ORE ore (il controllo orario non deve diventare uno stalker)
+in_pausa() {
+  local f="$DIR/pausa-$MODE"
+  [ -n "$SEMPRE" ] && return 1
+  [ -f "$f" ] || return 1
+  [ $(( $(date +%s) - $(cat "$f") )) -lt $((PAUSA_ORE * 3600)) ]
+}
+metti_in_pausa() { date +%s > "$DIR/pausa-$MODE"; }
+
+ram_per_bundle() {  # somma RSS (KB) di tutti i processi dentro un bundle .app
+  ps -axo rss=,comm= | awk -v b="$1/" 'index($0,b){t+=$1} END{print t+0}'
+}
+
+# ---------- RAM ----------
+controllo_ram() {
+  local libera swap_mb browser_kb
+  libera=$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/{gsub("%","",$2); print $2+0}')
+  swap_mb=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used") {v=$(i+2); sub("M","",v); print int(v)}}')
+  browser_kb=$(ram_per_bundle "$BROWSER_APP")
+
+  # App in primo piano che non sono nella lista KEEP
+  APP_NOMI=(); APP_PID=(); APP_KB=()
+  local tot_app=0 nome pid exe bundle kb
+  while IFS='|' read -r nome pid; do
+    [[ "$nome" =~ $KEEP ]] && continue
+    [[ "$nome" =~ $NEVER ]] && continue
+    exe=$(ps -o comm= -p "$pid" 2>/dev/null) || continue
+    bundle=$(echo "$exe" | sed -E 's#(\.app)/.*#\1#')
+    kb=$(ram_per_bundle "$bundle")
+    APP_NOMI+=("$nome"); APP_PID+=("$pid"); APP_KB+=("$kb")
+    tot_app=$((tot_app + kb))
+  done < <(lsappinfo list 2>/dev/null | awk '
+      /^ *[0-9]+\) "/ { n=$0; sub(/^ *[0-9]+\) "/,"",n); sub(/" ASN.*/,"",n) }
+      /pid = / && /type="Foreground"/ && !/exited/ { p=$0; sub(/.*pid = /,"",p); sub(/ .*/,"",p); print n "|" p }')
+
+  # Sessioni Claude Code aperte dall'app Claude da più di 24 ore (etime con il trattino = giorni).
+  # Quelle lanciate dal Terminale non c'entrano: hanno un percorso diverso.
+  OLD_SESS=$(ps -axo pid=,etime=,command= | PAT="$SESSIONI_PATTERN" awk '$0 ~ ENVIRON["PAT"] && $2 ~ /-/ {print $1}')
+  local n_sess sess_kb=0 p
+  n_sess=$(echo "$OLD_SESS" | grep -c . )
+  for p in $OLD_SESS; do sess_kb=$((sess_kb + $(ps -o rss= -p "$p" 2>/dev/null || echo 0))); done
+
+  # Server MCP orfani: il processo padre è morto e sono stati adottati da launchd (ppid 1)
+  ORFANI=$(ps -axo pid=,ppid=,command= | PAT="$MCP_PATTERN" awk '$2==1 && $0 ~ ENVIRON["PAT"] {print $1}')
+  local n_orf orf_kb=0
+  n_orf=$(echo "$ORFANI" | grep -c . )
+  for p in $ORFANI; do orf_kb=$((orf_kb + $(ps -o rss= -p "$p" 2>/dev/null || echo 0))); done
+
+  local spreco=$((tot_app + sess_kb + orf_kb))
+  log "libera=${libera}% swap=${swap_mb}MB browser=$(gb "$browser_kb")GB app=$(mb $tot_app)MB sessioni=$n_sess orfani=$n_orf"
+
+  if [ -z "$SEMPRE" ] && [ "$spreco" -lt $((SOGLIA_SPRECO_MB * 1024)) ] \
+     && [ "${libera:-100}" -ge "$SOGLIA_RAM_LIBERA" ] && [ "${swap_mb:-0}" -lt "$SOGLIA_SWAP_MB" ]; then
+    log "tutto ok, nessun pannello"; return
+  fi
+  if in_pausa; then log "da segnalare, ma in pausa"; return; fi
+
+  local t="RAM libera: ${libera}%   Swap usata: $((swap_mb/1024)) GB"$'\n\n'
+  if [ "${#APP_NOMI[@]}" -gt 0 ]; then
+    t+="App aperte che non ti servono ($(gb $tot_app) GB):"$'\n'
+    local i
+    for i in "${!APP_NOMI[@]}"; do t+="  • ${APP_NOMI[$i]}: $(mb "${APP_KB[$i]}") MB"$'\n'; done
+    t+=$'\n'
+  fi
+  [ "$n_sess" -gt 0 ] && t+="Sessioni Claude Code aperte da più di un giorno: $n_sess ($(mb $sess_kb) MB)"$'\n'
+  [ "$n_orf" -gt 0 ] && t+="Server MCP rimasti appesi: $n_orf ($(mb $orf_kb) MB)"$'\n'
+  [ "$browser_kb" -gt 0 ] && t+=$'\n'"Il browser usa $(gb "$browser_kb") GB. Non lo chiudo io: se è tanto, chiudi qualche scheda."
+  [ "$spreco" -gt 0 ] && t+=$'\n\n'"Libero $(gb $spreco) GB chiudendo la roba qui sopra?"
+
+  local scelta
+  if [ "$spreco" -gt 0 ]; then
+    scelta=$(pannello "$t" '{"Lascia stare", "Libera RAM"}' "Libera RAM")
+  else
+    scelta=$(pannello "$t" '{"OK"}' "OK")
+  fi
+  log "scelta: ${scelta:-nessuna/timeout}"
+  if [ "$scelta" != "Libera RAM" ]; then metti_in_pausa; return; fi
+
+  local i
+  for i in "${!APP_PID[@]}"; do kill -TERM "${APP_PID[$i]}" 2>/dev/null; done
+  for p in $OLD_SESS $ORFANI; do kill -TERM "$p" 2>/dev/null; done
+  sleep 5
+  for p in $OLD_SESS $ORFANI; do kill -KILL "$p" 2>/dev/null; done   # le sessioni Claude ignorano TERM
+  local dopo
+  dopo=$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/{gsub("%","",$2); print $2+0}')
+  log "liberato, RAM libera ora ${dopo}%"
+  avviso "Fatto" "RAM libera: da ${libera}% a ${dopo}%"
+}
+
+# ---------- DISCO ----------
+controllo_disco() {
+  local libera_kb cache_kb=0 d k dl_kb
+  libera_kb=$(df -k /System/Volumes/Data | awk 'NR==2{print $4}')
+  for d in "${CACHE_DIRS[@]}"; do
+    [ -d "$d" ] || continue
+    k=$(du -sk "$d" 2>/dev/null | cut -f1); cache_kb=$((cache_kb + ${k:-0}))
+  done
+  dl_kb=$(du -sk "$HOME/Downloads" 2>/dev/null | cut -f1)
+  local dl_txt="$(gb "${dl_kb:-0}") GB"
+  # macOS protegge Downloads: dal LaunchAgent si legge solo se bash ha il permesso
+  [ -z "$dl_kb" ] && dl_txt="non leggibile (vedi Limiti nel README)"
+  local vecchi
+  vecchi=$(find "$HOME/Downloads" -maxdepth 1 -mtime +30 -size +500M -exec du -sk {} + 2>/dev/null \
+           | sort -rn | head -6 | awk -F'\t' '{n=$2; sub(".*/","",n); printf "  • %s: %.1f GB\n", n, $1/1048576}')
+  log "libero=$(gb "$libera_kb")GB cache=$(gb $cache_kb)GB downloads=${dl_txt// /}"
+
+  if [ -z "$SEMPRE" ] && [ "$libera_kb" -gt $((SOGLIA_DISCO_GB * 1048576)) ] && [ "$cache_kb" -lt $((SOGLIA_CACHE_GB * 1048576)) ]; then
+    log "tutto ok, nessun pannello"; return
+  fi
+  if in_pausa; then log "da segnalare, ma in pausa"; return; fi
+
+  local t="Spazio libero: $(gb "$libera_kb") GB"$'\n\n'
+  t+="Cache che si possono svuotare: $(gb $cache_kb) GB (si rigenerano da sole)"$'\n'
+  t+="Downloads: $dl_txt"$'\n'
+  [ -n "$vecchi" ] && t+=$'\n'"File grossi in Downloads fermi da più di un mese:"$'\n'"$vecchi"$'\n'
+  t+=$'\n'"I file in Downloads li decidi tu: io svuoto solo le cache."
+
+  local scelta
+  scelta=$(pannello "$t" '{"Lascia stare", "Apri Downloads", "Svuota cache"}' "Svuota cache")
+  log "scelta: ${scelta:-nessuna/timeout}"
+  case "$scelta" in
+    "Apri Downloads") open "$HOME/Downloads" ;;
+    "Svuota cache")
+      command -v uv >/dev/null && uv cache clean >/dev/null 2>&1
+      command -v npm >/dev/null && npm cache clean --force >/dev/null 2>&1
+      for d in "${CACHE_DIRS[@]}"; do rm -rf "$d"; done
+      local dopo; dopo=$(df -k /System/Volumes/Data | awk 'NR==2{print $4}')
+      log "cache svuotate, libero ora $(gb "$dopo")GB"
+      avviso "Cache svuotate" "Spazio libero: da $(gb "$libera_kb") a $(gb "$dopo") GB" ;;
+    *) metti_in_pausa ;;
+  esac
+}
+
+case "$MODE" in
+  ram) controllo_ram ;;
+  disco) controllo_disco ;;
+  *) echo "uso: mac-salute ram|disco [--sempre]"; exit 1 ;;
+esac

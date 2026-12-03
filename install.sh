@@ -1,0 +1,45 @@
+#!/bin/bash
+# Installa mac-salute: script in ~/.local/bin, config in ~/.config/mac-salute,
+# controllo RAM ogni ora e controllo disco una volta al giorno (LaunchAgent).
+#   ./install.sh                 RAM ogni ora, disco alle 10:30
+#   ./install.sh --disco 18:00   cambia l'orario del disco
+set -euo pipefail
+cd "$(dirname "$0")"
+
+DISCO="10:30"
+[ "${1:-}" = "--disco" ] && DISCO="${2:?orario mancante, es. 18:00}"
+ORA=$((10#${DISCO%%:*})); MIN=$((10#${DISCO##*:}))
+
+BIN="$HOME/.local/bin"; CONF="$HOME/.config/mac-salute"; AGENTS="$HOME/Library/LaunchAgents"
+mkdir -p "$BIN" "$CONF" "$AGENTS" "$HOME/.local/share/mac-salute"
+install -m 755 mac-salute "$BIN/mac-salute"
+[ -f "$CONF/config.sh" ] || cp config.example.sh "$CONF/config.sh"
+
+agente() {  # $1 nome, $2 modo, $3 blocco di pianificazione
+  local label="io.github.mac-salute.$1" plist="$AGENTS/io.github.mac-salute.$1.plist"
+  cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array><string>$BIN/mac-salute</string><string>$2</string></array>
+  $3
+  <key>StandardErrorPath</key><string>$HOME/.local/share/mac-salute/errori.log</string>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+}
+
+# Ogni ora allo scoccare (StartCalendarInterval recupera il giro perso se il Mac dormiva)
+agente ram ram "<key>StartCalendarInterval</key><dict><key>Minute</key><integer>0</integer></dict>"
+agente disco disco "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>$ORA</integer><key>Minute</key><integer>$MIN</integer></dict>"
+
+echo "Installato."
+echo "  RAM:   ogni ora, il pannello compare solo se c'è da liberare"
+echo "  Disco: ogni giorno alle $DISCO"
+echo "  Config: $CONF/config.sh"
+echo "  Prova subito: $BIN/mac-salute ram --sempre"
