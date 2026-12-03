@@ -12,7 +12,9 @@ SEMPRE="${2:-}"
 
 # ---------- impostazioni predefinite (il file di config le sovrascrive) ----------
 KEEP='^(Terminal|iTerm2|Finder|Google Chrome|Code|Visual Studio Code|Claude)$'
-NEVER='^(TextEdit|Preview|Anteprima|Script Editor|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Adobe .*|Final Cut Pro|Logic Pro|DaVinci Resolve|Xcode|Figma)$'
+# Mai proposte per la chiusura: app che possono avere documenti non salvati,
+# e app che registrano o caricano video o sono in chiamata (chiuderle a metà fa perdere la registrazione)
+NEVER='^(TextEdit|Preview|Anteprima|Script Editor|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Adobe .*|Final Cut Pro|Logic Pro|DaVinci Resolve|Xcode|Figma|Loom|OBS|QuickTime Player|Screen Studio|ScreenFlow|Tella|CleanShot X|Camtasia.*|zoom\.us|Microsoft Teams.*|Webex|FaceTime|Discord)$'
 BROWSER_APP="/Applications/Google Chrome.app"
 SESSIONI_NOME="Claude Code"
 SESSIONI_PATTERN='claude-code/.*/claude\.app/Contents/MacOS/claude'

@@ -71,7 +71,7 @@ Ti stampa i nomi esatti delle app aperte. Metti quelle da tenere in `KEEP`, sepa
 KEEP='^(Terminal|Finder|Arc|Cursor|Slack|Wispr Flow)$'
 ```
 
-Le app che possono avere un documento non salvato (Word, Pages, Figma) stanno già in `NEVER` e non vengono mai proposte.
+Due tipi di app stanno già in `NEVER` e non vengono mai proposte: quelle che possono avere un documento non salvato (Word, Pages, Figma) e quelle che registrano o sono in chiamata (Loom, OBS, QuickTime, Zoom, Teams). Questa seconda lista l'ho aggiunta dopo aver chiuso Loom a metà di una registrazione di un'ora: se usi un altro registratore, aggiungilo.
 
 ### 2. Il tuo agente AI
 

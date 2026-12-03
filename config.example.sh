@@ -6,8 +6,9 @@
 # Non compaiono mai nel pannello. Il nome giusto te lo dà: mac-salute app
 KEEP='^(Terminal|iTerm2|Finder|Google Chrome|Code|Visual Studio Code|Claude)$'
 
-# App che potrebbero avere documenti non salvati: escluse anche loro.
-# NEVER='^(TextEdit|Preview|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Xcode|Figma)$'
+# Escluse anche le app che possono avere documenti non salvati e quelle che registrano
+# o sono in chiamata (Loom, OBS, QuickTime, Zoom, Teams...). Se riscrivi NEVER, tienile dentro.
+# NEVER='^(TextEdit|Pages|Microsoft Word|Figma|Loom|OBS|QuickTime Player|zoom\.us|Microsoft Teams.*)$'
 
 # ── 2. Il tuo agente AI ────────────────────────────────────────────────────
 # Le sessioni aperte da più di SESSIONI_ORE ore vengono proposte per la chiusura.
