@@ -1,26 +1,46 @@
-# Copia questo file in ~/.config/mac-salute/config.sh e cambia quello che ti serve.
-# Tutto quello che non scrivi qui resta col valore predefinito dello script.
+# Le impostazioni di mac-salute. Lo script rilegge questo file a ogni controllo:
+# salvi e vale dal giro dopo, senza reinstallare niente.
+# Una riga che comincia con # è spenta. Toglile il # per accenderla.
 
-# App che non vengono mai proposte per la chiusura (nome esatto come in Dock)
+# ── 1. Le app da non toccare ───────────────────────────────────────────────
+# Non compaiono mai nel pannello. Il nome giusto te lo dà: mac-salute app
 KEEP='^(Terminal|iTerm2|Finder|Google Chrome|Code|Visual Studio Code|Claude)$'
 
-# App che potrebbero avere documenti non salvati: mai chiuse in automatico
+# App che potrebbero avere documenti non salvati: escluse anche loro.
 # NEVER='^(TextEdit|Preview|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Xcode|Figma)$'
 
-# Browser di cui mostrare il consumo (non viene mai chiuso, solo segnalato)
+# ── 2. Il tuo agente AI ────────────────────────────────────────────────────
+# Le sessioni aperte da più di SESSIONI_ORE ore vengono proposte per la chiusura.
+# Predefinito: Claude Code lanciato dall'app Claude.
+# SESSIONI_NOME="Claude Code"
+# SESSIONI_PATTERN='claude-code/.*/claude\.app/Contents/MacOS/claude'
+# SESSIONI_ORE=24
+
+# Codex (CLI e app): controlla con  ps -axo etime=,command= | grep -i codex
+# SESSIONI_NOME="Codex"
+# SESSIONI_PATTERN='(^| |/)codex( |$)'
+
+# Nessun agente: lascia vuoto
+# SESSIONI_PATTERN=""
+
+# Server MCP rimasti orfani (il programma che li aveva lanciati è morto)
+# MCP_PATTERN='(playwright-mcp|chrome-devtools-mcp|mcp-server|mcp@latest|-mcp( |$)| mcp( |$))'
+
+# ── 3. Il browser ──────────────────────────────────────────────────────────
+# Non viene mai chiuso: il pannello dice solo quanta RAM usa (se supera 1 GB).
 # BROWSER_APP="/Applications/Arc.app"
+# BROWSER_APP="/Applications/Brave Browser.app"
+# BROWSER_APP="/Applications/Firefox.app"
 
-# Il pannello RAM compare se una di queste è vera
-SOGLIA_SPRECO_MB=1024     # roba chiudibile oltre 1 GB
-SOGLIA_RAM_LIBERA=30      # RAM libera sotto il 30%
-SOGLIA_SWAP_MB=8000       # swap oltre 8 GB
+# ── 4. Quando compare il pannello ──────────────────────────────────────────
+SOGLIA_SPRECO_MB=1024     # RAM: roba chiudibile oltre 1 GB
+SOGLIA_RAM_LIBERA=30      # RAM: libera sotto il 30%
+SOGLIA_SWAP_MB=8000       # RAM: swap oltre 8 GB
+SOGLIA_DISCO_GB=80        # disco: spazio libero sotto 80 GB
+SOGLIA_CACHE_GB=10        # disco: cache oltre 10 GB
+PAUSA_ORE=3               # ore di silenzio dopo "Lascia stare"
 
-# Il pannello disco compare se una di queste è vera
-SOGLIA_DISCO_GB=80        # spazio libero sotto 80 GB
-SOGLIA_CACHE_GB=10        # cache oltre 10 GB
-
-# Dopo "Lascia stare", quante ore di silenzio
-PAUSA_ORE=3
-
-# Cartelle di cache che "Svuota cache" cancella (si rigenerano da sole)
+# ── 5. Le cache che "Svuota cache" cancella ────────────────────────────────
+# Aggiungi le tue con +=, una per riga.
 # CACHE_DIRS+=("$HOME/Library/Caches/com.openai.codex")
+# CACHE_DIRS+=("$HOME/Library/Caches/Cursor")

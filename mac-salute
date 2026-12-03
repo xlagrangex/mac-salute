@@ -2,6 +2,7 @@
 # mac-salute: controlla RAM e disco del Mac e chiede prima di liberare qualcosa.
 #   mac-salute ram   [--sempre]   app inutili aperte, sessioni Claude Code vecchie, server MCP orfani
 #   mac-salute disco [--sempre]   spazio libero, cache svuotabili, file grossi in Downloads
+#   mac-salute app                elenca le app aperte col nome giusto da mettere in KEEP
 # Senza --sempre il pannello compare solo se c'è qualcosa da segnalare.
 # Le impostazioni stanno in ~/.config/mac-salute/config.sh (vedi config.example.sh).
 
@@ -13,7 +14,9 @@ SEMPRE="${2:-}"
 KEEP='^(Terminal|iTerm2|Finder|Google Chrome|Code|Visual Studio Code|Claude)$'
 NEVER='^(TextEdit|Preview|Anteprima|Script Editor|Pages|Numbers|Keynote|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Adobe .*|Final Cut Pro|Logic Pro|DaVinci Resolve|Xcode|Figma)$'
 BROWSER_APP="/Applications/Google Chrome.app"
+SESSIONI_NOME="Claude Code"
 SESSIONI_PATTERN='claude-code/.*/claude\.app/Contents/MacOS/claude'
+SESSIONI_ORE=24
 MCP_PATTERN='(playwright-mcp|chrome-devtools-mcp|mcp-server|mcp@latest|-mcp( |$)| mcp( |$))'
 SOGLIA_SPRECO_MB=1024
 SOGLIA_RAM_LIBERA=30
@@ -82,9 +85,14 @@ controllo_ram() {
       /^ *[0-9]+\) "/ { n=$0; sub(/^ *[0-9]+\) "/,"",n); sub(/" ASN.*/,"",n) }
       /pid = / && /type="Foreground"/ && !/exited/ { p=$0; sub(/.*pid = /,"",p); sub(/ .*/,"",p); print n "|" p }')
 
-  # Sessioni Claude Code aperte dall'app Claude da più di 24 ore (etime con il trattino = giorni).
-  # Quelle lanciate dal Terminale non c'entrano: hanno un percorso diverso.
-  OLD_SESS=$(ps -axo pid=,etime=,command= | PAT="$SESSIONI_PATTERN" awk '$0 ~ ENVIRON["PAT"] && $2 ~ /-/ {print $1}')
+  # Sessioni dell'agente AI aperte da più di SESSIONI_ORE ore. etime è [[gg-]hh:]mm:ss.
+  # Con il pattern predefinito, le sessioni lanciate dal Terminale non c'entrano: hanno un percorso diverso.
+  OLD_SESS=""
+  [ -n "$SESSIONI_PATTERN" ] && OLD_SESS=$(ps -axo pid=,etime=,command= | PAT="$SESSIONI_PATTERN" ORE="$SESSIONI_ORE" awk '
+    $0 ~ ENVIRON["PAT"] {
+      e=$2; g=0; if (index(e,"-")) { g=substr(e,1,index(e,"-")-1); e=substr(e,index(e,"-")+1) }
+      n=split(e,t,":"); h=(n==3)?t[1]:0
+      if (g*24+h >= ENVIRON["ORE"]) print $1 }')
   local n_sess sess_kb=0 p
   n_sess=$(echo "$OLD_SESS" | grep -c . )
   for p in $OLD_SESS; do sess_kb=$((sess_kb + $(ps -o rss= -p "$p" 2>/dev/null || echo 0))); done
@@ -111,9 +119,9 @@ controllo_ram() {
     for i in "${!APP_NOMI[@]}"; do t+="  • ${APP_NOMI[$i]}: $(mb "${APP_KB[$i]}") MB"$'\n'; done
     t+=$'\n'
   fi
-  [ "$n_sess" -gt 0 ] && t+="Sessioni Claude Code aperte da più di un giorno: $n_sess ($(mb $sess_kb) MB)"$'\n'
+  [ "$n_sess" -gt 0 ] && t+="Sessioni $SESSIONI_NOME aperte da più di $SESSIONI_ORE ore: $n_sess ($(mb $sess_kb) MB)"$'\n'
   [ "$n_orf" -gt 0 ] && t+="Server MCP rimasti appesi: $n_orf ($(mb $orf_kb) MB)"$'\n'
-  [ "$browser_kb" -gt 0 ] && t+=$'\n'"Il browser usa $(gb "$browser_kb") GB. Non lo chiudo io: se è tanto, chiudi qualche scheda."
+  [ "$browser_kb" -gt 1048576 ] && t+=$'\n'"Il browser usa $(gb "$browser_kb") GB. Non lo chiudo io: se è tanto, chiudi qualche scheda."
   [ "$spreco" -gt 0 ] && t+=$'\n\n'"Libero $(gb $spreco) GB chiudendo la roba qui sopra?"
 
   local scelta
@@ -183,5 +191,7 @@ controllo_disco() {
 case "$MODE" in
   ram) controllo_ram ;;
   disco) controllo_disco ;;
-  *) echo "uso: mac-salute ram|disco [--sempre]"; exit 1 ;;
+  app) lsappinfo list | awk '/^ *[0-9]+\) "/ { n=$0; sub(/^ *[0-9]+\) "/,"",n); sub(/" ASN.*/,"",n) }
+                           /type="Foreground"/ { print n }' | sort -u ;;
+  *) echo "uso: mac-salute ram|disco [--sempre] | app"; exit 1 ;;
 esac
